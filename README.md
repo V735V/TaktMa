@@ -13,7 +13,7 @@
 ## Try it
 Open `index.html` in Chrome, Edge or Firefox and allow notifications when asked.
 
-Live version: https://YOUR-USERNAME.github.io/taktma/
+Live version: https://v735v.github.io/TaktMa/
 
 ## Roadmap
 - [ ] Installable app (PWA)
