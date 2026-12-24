@@ -7,6 +7,7 @@
 - Desktop notifications when a session ends and the next one starts
 - Sound alert, auto-start next phase, keyboard shortcut (Space)
 - Customisable durations, saved in your browser
+- Light and dark mode, or follow your device setting automatically
 - Accurate timing even when the tab is in the background
 - No install, no account, no tracking: plain HTML, CSS and JavaScript (`index.html`, `style.css`, `script.js`), no build step
 

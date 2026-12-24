@@ -4,9 +4,15 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f2f2f7" id="themeColor">
 <title>Taktma</title>
+<script>
+  // Apply the saved Light/Dark choice before first paint, so the page never flashes the wrong theme.
+  try {
+    var t = JSON.parse(localStorage.getItem("pomoSettings") || "{}").theme;
+    if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+  } catch (e) {}
+</script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -38,6 +44,14 @@
   <details>
     <summary>Settings</summary>
     <div class="settings">
+      <div class="row">
+        <span class="row-label" id="themeLabel">Appearance</span>
+        <div class="segmented" role="radiogroup" aria-labelledby="themeLabel">
+          <input type="radio" name="theme" id="themeSystem" value="system"><label for="themeSystem">System</label>
+          <input type="radio" name="theme" id="themeLight" value="light"><label for="themeLight">Light</label>
+          <input type="radio" name="theme" id="themeDark" value="dark"><label for="themeDark">Dark</label>
+        </div>
+      </div>
       <div class="row"><label for="focusMin">Focus (min)</label><input type="number" id="focusMin" min="1" max="180" inputmode="numeric"></div>
       <div class="row"><label for="shortMin">Short break (min)</label><input type="number" id="shortMin" min="1" max="60" inputmode="numeric"></div>
       <div class="row"><label for="longMin">Long break (min)</label><input type="number" id="longMin" min="1" max="90" inputmode="numeric"></div>

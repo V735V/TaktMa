@@ -4,7 +4,8 @@ const PHASES = {
   long:  { label: "Long break",  color: "var(--long)"  },
 };
 
-const DEFAULTS = { focusMin: 25, shortMin: 5, longMin: 15, rounds: 4, autoStart: true, sound: true };
+const DEFAULTS = { focusMin: 25, shortMin: 5, longMin: 15, rounds: 4, autoStart: true, sound: true, theme: "system" };
+const THEMES = ["system", "light", "dark"];
 let settings = loadSettings();
 
 let phase = "focus";
@@ -37,7 +38,24 @@ function bindSettings() {
     $(key).checked = settings[key];
     $(key).addEventListener("change", e => { settings[key] = e.target.checked; saveSettings(); });
   }
+  if (!THEMES.includes(settings.theme)) settings.theme = DEFAULTS.theme;
+  for (const radio of document.querySelectorAll('input[name="theme"]')) {
+    radio.checked = radio.value === settings.theme;
+    radio.addEventListener("change", () => { settings.theme = radio.value; saveSettings(); applyTheme(); });
+  }
 }
+
+// ---------- appearance ----------
+// "system" follows the device's light/dark mode; "light" / "dark" force one.
+const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+function applyTheme() {
+  const root = document.documentElement;
+  if (settings.theme === "system") delete root.dataset.theme;
+  else root.dataset.theme = settings.theme;
+  const dark = settings.theme === "dark" || (settings.theme === "system" && darkQuery.matches);
+  $("themeColor").content = dark ? "#000000" : "#f2f2f7"; // browser / mobile toolbar colour
+}
+darkQuery.addEventListener("change", applyTheme);
 
 // ---------- timer logic ----------
 function phaseMs(p) {
@@ -176,6 +194,7 @@ document.addEventListener("keydown", e => {
 });
 
 bindSettings();
+applyTheme();
 updateNotice();
 remainingMs = phaseMs("focus");
 render();
