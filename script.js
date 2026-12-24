@@ -5,44 +5,74 @@ const PHASES = {
 };
 
 const DEFAULTS = { focusMin: 25, shortMin: 5, longMin: 15, rounds: 4, autoStart: true, sound: true, theme: "system" };
+const LIMITS = { focusMin: [1, 180], shortMin: [1, 60], longMin: [1, 90], rounds: [1, 12] };
 const THEMES = ["system", "light", "dark"];
-let settings = loadSettings();
-
-let phase = "focus";
-let completedFocus = 0;          // focus sessions finished in the current cycle
-let remainingMs = settings.focusMin * 60000;
-let endTime = null;              // timestamp when the running phase ends; null = paused
-let tickId = null;
+const SETTINGS_KEY = "pomoSettings";
+const STATE_KEY = "pomoState";
+const STALE_MS = 60 * 60000; // a running session that ended over an hour ago isn't resumed
 
 const $ = id => document.getElementById(id);
 
+let settings = loadSettings();
+
+// ---------- timer state ----------
+let phase = "focus";
+let completedFocus = 0;   // focus sessions that ran to the end in this cycle (skips don't count)
+let phaseTotal = phaseMs("focus"); // length of the current phase, fixed when the phase begins
+let remainingMs = phaseTotal;
+let endTime = null;       // planned end timestamp of the running phase; null = paused
+
 // ---------- settings ----------
+function clampSetting(key, value) {
+  const [min, max] = LIMITS[key];
+  const n = parseInt(value, 10);
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : DEFAULTS[key];
+}
 function loadSettings() {
-  try {
-    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem("pomoSettings") || "{}") };
-  } catch { return { ...DEFAULTS }; }
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}") || {}; } catch {}
+  const s = { ...DEFAULTS };
+  for (const key of Object.keys(LIMITS)) if (key in saved) s[key] = clampSetting(key, saved[key]);
+  for (const key of ["autoStart", "sound"]) if (typeof saved[key] === "boolean") s[key] = saved[key];
+  if (THEMES.includes(saved.theme)) s.theme = saved.theme;
+  return s;
 }
 function saveSettings() {
-  try { localStorage.setItem("pomoSettings", JSON.stringify(settings)); } catch {}
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch {}
 }
 function bindSettings() {
-  for (const key of ["focusMin", "shortMin", "longMin", "rounds"]) {
-    $(key).value = settings[key];
-    $(key).addEventListener("change", e => {
-      const v = Math.max(1, parseInt(e.target.value) || DEFAULTS[key]);
-      settings[key] = v; e.target.value = v; saveSettings();
-      if (endTime === null) { remainingMs = phaseMs(phase); render(); } // apply if not running
+  for (const key of Object.keys(LIMITS)) {
+    const input = $(key);
+    [input.min, input.max] = LIMITS[key];
+    input.value = settings[key];
+    input.addEventListener("change", () => {
+      settings[key] = clampSetting(key, input.value);
+      input.value = settings[key];
+      saveSettings();
+      applySettingChange(key);
     });
   }
   for (const key of ["autoStart", "sound"]) {
     $(key).checked = settings[key];
     $(key).addEventListener("change", e => { settings[key] = e.target.checked; saveSettings(); });
   }
-  if (!THEMES.includes(settings.theme)) settings.theme = DEFAULTS.theme;
   for (const radio of document.querySelectorAll('input[name="theme"]')) {
     radio.checked = radio.value === settings.theme;
     radio.addEventListener("change", () => { settings.theme = radio.value; saveSettings(); applyTheme(); });
   }
+}
+// New durations take effect from the next phase, so a session in progress is never reset.
+// The one exception: a phase that hasn't been started yet picks up its new length right away.
+function applySettingChange(key) {
+  if (key === "rounds") {
+    completedFocus = Math.min(completedFocus, phase === "long" ? settings.rounds : settings.rounds - 1);
+  } else {
+    const untouched = endTime === null && remainingMs === phaseTotal;
+    const forCurrentPhase = { focusMin: "focus", shortMin: "short", longMin: "long" }[key] === phase;
+    if (untouched && forCurrentPhase) { phaseTotal = phaseMs(phase); remainingMs = phaseTotal; }
+  }
+  saveState();
+  render();
 }
 
 // ---------- appearance ----------
@@ -57,74 +87,186 @@ function applyTheme() {
 }
 darkQuery.addEventListener("change", applyTheme);
 
+// ---------- saved session (survives refresh) ----------
+function saveState() {
+  try {
+    localStorage.setItem(STATE_KEY, JSON.stringify({ phase, completedFocus, phaseTotal, remainingMs, endTime }));
+  } catch {}
+}
+function restoreState() {
+  let s;
+  try { s = JSON.parse(localStorage.getItem(STATE_KEY) || "null"); } catch {}
+  if (!s || !(s.phase in PHASES)) return;
+  const maxTotal = LIMITS.focusMin[1] * 60000;
+  const num = (v, min, max) => typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
+  if (!num(s.phaseTotal, 1, maxTotal) || !num(s.remainingMs, 0, s.phaseTotal)) return;
+  if (!(s.endTime === null || num(s.endTime, 0, Infinity))) return;
+
+  phase = s.phase;
+  phaseTotal = s.phaseTotal;
+  completedFocus = Number.isInteger(s.completedFocus)
+    ? Math.min(Math.max(0, s.completedFocus), phase === "long" ? settings.rounds : settings.rounds - 1) : 0;
+  if (s.endTime === null) {
+    remainingMs = s.remainingMs;
+  } else if (Date.now() - s.endTime > STALE_MS) {
+    // Ended long ago (page closed overnight, say): move on one phase and wait for Start.
+    remainingMs = 0;
+    advancePhase(true);
+    saveState();
+  } else {
+    // Running when the page closed: keep the same planned end (clamped in case the clock moved back).
+    endTime = Math.min(s.endTime, Date.now() + phaseTotal);
+    catchUp(Date.now(), false);
+    if (endTime !== null) startTicking();
+  }
+}
+
 // ---------- timer logic ----------
 function phaseMs(p) {
   return (p === "focus" ? settings.focusMin : p === "short" ? settings.shortMin : settings.longMin) * 60000;
 }
 function nextPhase() {
   if (phase !== "focus") return "focus";
-  return (completedFocus + 1) % settings.rounds === 0 ? "long" : "short";
+  return completedFocus + 1 >= settings.rounds ? "long" : "short";
+}
+// Move to the following phase. Only a focus session that ran to the end counts towards the long break.
+function advancePhase(completed) {
+  if (phase === "focus") {
+    if (completed) completedFocus++;
+    phase = completedFocus >= settings.rounds ? "long" : "short";
+  } else {
+    if (phase === "long") completedFocus = 0; // the cycle starts over after a long break
+    phase = "focus";
+  }
+  phaseTotal = phaseMs(phase);
+  remainingMs = phaseTotal;
+}
+
+// Finish every phase whose planned end has passed. The next phase starts from the planned end,
+// not from "now", so a late tick (background tab, sleep, refresh) doesn't push the schedule back.
+function catchUp(now, notify) {
+  let finished = null;
+  for (let guard = 0; endTime !== null && now >= endTime && guard < 1000; guard++) {
+    const plannedEnd = endTime;
+    finished = phase;
+    advancePhase(true);
+    endTime = settings.autoStart ? plannedEnd + phaseTotal : null;
+  }
+  if (finished === null) return false;
+  if (endTime === null) stopTicking();
+  saveState();
+  if (notify) announce(finished, phase);
+  return true;
 }
 
 function start() {
   if (endTime !== null) return;
   endTime = Date.now() + remainingMs;
-  tickId = setInterval(tick, 250);
+  startTicking();
+  saveState();
   render();
 }
 function pause() {
   if (endTime === null) return;
   remainingMs = Math.max(0, endTime - Date.now());
   endTime = null;
-  clearInterval(tickId);
+  stopTicking();
+  saveState();
   render();
 }
 function reset() {
-  pause();
+  endTime = null;
+  stopTicking();
   phase = "focus"; completedFocus = 0;
-  remainingMs = phaseMs("focus");
+  phaseTotal = phaseMs("focus"); remainingMs = phaseTotal;
+  saveState();
+  render();
+}
+function skip() {
+  const wasRunning = endTime !== null;
+  advancePhase(false);
+  endTime = wasRunning ? Date.now() + phaseTotal : null;
+  if (!wasRunning) stopTicking();
+  saveState();
   render();
 }
 
 function tick() {
-  // Uses real clock time, so it stays accurate even if the browser throttles a background tab.
-  remainingMs = Math.max(0, endTime - Date.now());
-  if (remainingMs <= 0) finishPhase(true);
-  else render();
+  if (endTime === null) return;
+  const now = Date.now();
+  catchUp(now, true);
+  remainingMs = endTime === null ? remainingMs : Math.max(0, endTime - now);
+  render();
 }
 
-function finishPhase(naturally) {
-  clearInterval(tickId);
-  endTime = null;
+// ---------- tick source ----------
+// A Web Worker drives the ticks: Chrome throttles timers in a hidden tab to about once a minute,
+// but not timers inside a dedicated worker. Falls back to a normal interval if a worker can't start.
+let worker = null, intervalId = null, ticking = false;
+try {
+  const src = "let id;onmessage=e=>{clearInterval(id);if(e.data==='start')id=setInterval(()=>postMessage(0),250);};";
+  worker = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+  worker.onmessage = tick;
+  worker.onerror = () => { worker = null; if (ticking) { ticking = false; startTicking(); } };
+} catch { worker = null; }
 
-  const finished = phase;
-  const upcoming = nextPhase();
-  if (finished === "focus") completedFocus = (completedFocus + 1) % settings.rounds;
-
-  phase = upcoming;
-  remainingMs = phaseMs(upcoming);
-
-  if (naturally) announce(finished, upcoming);
-  if (naturally && settings.autoStart) start(); else render();
+function startTicking() {
+  if (ticking) return;
+  ticking = true;
+  if (worker) worker.postMessage("start");
+  else intervalId = setInterval(tick, 250);
 }
+function stopTicking() {
+  ticking = false;
+  if (worker) worker.postMessage("stop");
+  clearInterval(intervalId);
+}
+// Catch up straight away when the tab comes back into view.
+document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
 
 // ---------- notifications ----------
+// Chrome on Android only allows notifications sent through a service worker, so register one
+// (needs https or localhost) and fall back to the page-level Notification API elsewhere.
+let notifyError = null;
+const swRegistered = "serviceWorker" in navigator && window.isSecureContext
+  ? navigator.serviceWorker.register("sw.js").then(() => true, () => false)
+  : Promise.resolve(false);
+
+// The active service worker registration, or null (none supported, e.g. opened as a local file).
+async function serviceWorkerRegistration() {
+  if (!(await swRegistered)) return null;
+  const timeout = new Promise(resolve => setTimeout(() => resolve(null), 3000));
+  return Promise.race([navigator.serviceWorker.ready, timeout]);
+}
+
+async function showNotification(title, body) {
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  const options = { body, tag: "taktma", renotify: true };
+  try {
+    const reg = await serviceWorkerRegistration();
+    if (reg) await reg.showNotification(title, options);
+    else new Notification(title, options);
+    notifyError = null;
+  } catch (err) {
+    notifyError = (err && err.message) || String(err);
+  }
+  updateNotice();
+}
+
 function announce(finished, upcoming) {
-  const mins = Math.round(phaseMs(upcoming) / 60000);
+  const mins = Math.round(phaseTotal / 60000);
+  const running = endTime !== null;
   let title, body;
   if (finished === "focus") {
     title = "Focus session over 🎉";
-    body = `${PHASES[upcoming].label} started — ${mins} min.` +
-           (settings.autoStart ? "" : " Press Start when ready.");
+    body = running ? `${PHASES[upcoming].label} started: ${mins} min.`
+                   : `${PHASES[upcoming].label} next: ${mins} min. Press Start when ready.`;
   } else {
     title = "Break over ⏰";
-    body = `Next focus session: ${mins} min.` +
-           (settings.autoStart ? " It has started." : " Press Start when ready.");
+    body = running ? `Focus session started: ${mins} min.`
+                   : `Next focus session: ${mins} min. Press Start when ready.`;
   }
-
-  if ("Notification" in window && Notification.permission === "granted") {
-    try { new Notification(title, { body, tag: "pomodoro", requireInteraction: false }); } catch {}
-  }
+  showNotification(title, body);
   if (settings.sound) beep();
 }
 
@@ -143,15 +285,25 @@ function beep() {
   } catch {}
 }
 
+function requestPermission() {
+  Notification.requestPermission().then(result => {
+    // Send a confirmation straight away, so a browser that rejects notifications shows its error now.
+    if (result === "granted") showNotification("Notifications are on", "Taktma will let you know when each session ends.");
+    updateNotice();
+  });
+}
+
 function updateNotice() {
   const n = $("notice");
   if (!("Notification" in window)) {
     n.textContent = "This browser doesn't support desktop notifications.";
   } else if (Notification.permission === "default") {
     n.innerHTML = 'Desktop notifications are off.<button id="permBtn">Turn On</button>';
-    $("permBtn").onclick = () => Notification.requestPermission().then(updateNotice);
+    $("permBtn").onclick = requestPermission;
   } else if (Notification.permission === "denied") {
-    n.textContent = "Notifications are blocked — allow them in your browser's site settings.";
+    n.textContent = "Notifications are blocked. Allow them in your browser's site settings.";
+  } else if (notifyError) {
+    n.textContent = `Notifications are allowed, but this browser couldn't show one (${notifyError}).`;
   } else {
     n.textContent = "Desktop notifications on ✓";
   }
@@ -170,8 +322,9 @@ function render() {
   $("phase").style.color = p.color;
   $("time").textContent = fmt(remainingMs);
   const ring = $("progress"), circ = 2 * Math.PI * ring.r.baseVal.value;
+  const left = Math.min(1, Math.max(0, remainingMs / phaseTotal));
   ring.style.strokeDasharray = circ;
-  ring.style.strokeDashoffset = circ * (1 - remainingMs / phaseMs(phase));
+  ring.style.strokeDashoffset = circ * (1 - left);
   $("next").textContent = "Next: " + PHASES[nextPhase()].label.toLowerCase();
   $("startBtn").textContent = running ? "Pause" : "Start";
   document.title = `${fmt(remainingMs)} · ${p.label}`;
@@ -181,20 +334,24 @@ function render() {
 }
 
 $("startBtn").onclick = () => {
-  if ("Notification" in window && Notification.permission === "default") {
-    Notification.requestPermission().then(updateNotice);
-  }
+  if ("Notification" in window && Notification.permission === "default") requestPermission();
   endTime === null ? start() : pause();
 };
 $("resetBtn").onclick = reset;
-$("skipBtn").onclick = () => { const wasRunning = endTime !== null; finishPhase(false); if (wasRunning) start(); };
+$("skipBtn").onclick = skip;
 
+// Space starts/pauses, except when focus is on something Space already operates
+// (buttons, links, the Settings toggle, form fields).
+const SPACE_OWNERS = ["INPUT", "TEXTAREA", "SELECT", "BUTTON", "A", "SUMMARY"];
 document.addEventListener("keydown", e => {
-  if (e.code === "Space" && e.target.tagName !== "INPUT") { e.preventDefault(); $("startBtn").click(); }
+  if (e.code !== "Space" || e.repeat) return;
+  if (SPACE_OWNERS.includes(e.target.tagName) || e.target.isContentEditable) return;
+  e.preventDefault();
+  $("startBtn").click();
 });
 
 bindSettings();
 applyTheme();
+restoreState();
 updateNotice();
-remainingMs = phaseMs("focus");
 render();

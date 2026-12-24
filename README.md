@@ -14,7 +14,7 @@
 ## Try it
 Open `index.html` in Chrome, Edge or Firefox and allow notifications when asked.
 
-Live version: https://github.com/V735V/TaktMa.git
+Live version: https://v735v.github.io/TaktMa/
 
 ## Roadmap
 - [ ] Installable app (PWA)
