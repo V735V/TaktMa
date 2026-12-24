@@ -8,12 +8,12 @@
 - Sound alert, auto-start next phase, keyboard shortcut (Space)
 - Customisable durations, saved in your browser
 - Accurate timing even when the tab is in the background
-- No install, no account, no tracking: one HTML file
+- No install, no account, no tracking: plain HTML, CSS and JavaScript (`index.html`, `style.css`, `script.js`), no build step
 
 ## Try it
 Open `index.html` in Chrome, Edge or Firefox and allow notifications when asked.
 
-Live version: https://v735v.github.io/TaktMa/
+Live version: https://github.com/V735V/TaktMa.git
 
 ## Roadmap
 - [ ] Installable app (PWA)
