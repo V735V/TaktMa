@@ -191,6 +191,29 @@ kbd {
   background: var(--fill);
 }
 
+/* ---------- page footer ---------- */
+.site-footer {
+  margin: 40px 20px 0; text-align: center; font-size: 12px; line-height: 1.45; color: var(--muted);
+}
+.site-footer p { margin: 8px 0 0; }
+.badge {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 10px 3px 8px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase;
+  color: var(--focus); background: color-mix(in srgb, var(--focus) 14%, transparent);
+}
+.pulse {
+  width: 6px; height: 6px; border-radius: 50%; background: currentColor;
+  animation: pulse 2s ease-in-out infinite;
+}
+@keyframes pulse { 50% { opacity: .3; } }
+.site-footer .links { display: flex; justify-content: center; gap: 6px; }
+.site-footer a { color: var(--link); text-decoration: none; }
+.site-footer a:hover { text-decoration: underline; }
+.site-footer a:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--link) 60%, transparent); outline-offset: 2px; border-radius: 3px;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { transition: none !important; }
+  *, *::before, *::after { transition: none !important; animation: none !important; }
 }
